@@ -43,6 +43,14 @@ function back() {
   history.back();
 }
 
+// The URL write a stepping viewer has put off (see step). Only the topmost
+// viewer steps, so one slot is enough. A viewer opening on top writes it
+// first, so the entry underneath already names the item it shows.
+let deferredWrite = null;
+function flushDeferredWrite() {
+  deferredWrite?.();
+}
+
 // Puts the topmost open viewer on its own entry: rewrites the entry if it is
 // already the viewer's (stepping, or a reload while open), adds one if not.
 function claimEntry() {
@@ -118,6 +126,11 @@ export function createViewer({ name, render, hash, warm, noImage = "No photo for
   let index = 0;
   let shown = 0; // counts renders, so a late render or image never lands on a newer item
   let urlTimer = 0;
+  // Cancels this viewer's put-off URL write, when it closes.
+  const cancelWrite = () => {
+    clearTimeout(urlTimer);
+    if (deferredWrite?.owner === self) deferredWrite = null;
+  };
 
   const wrap = (i) => ((i % items.length) + items.length) % items.length;
   const url = () => (hash ? hash(items[index], index) : location.href);
@@ -127,7 +140,7 @@ export function createViewer({ name, render, hash, warm, noImage = "No photo for
   // Closes without touching history: for when history has already moved.
   function shut() {
     drop();
-    clearTimeout(urlTimer);
+    cancelWrite();
     dialog.close();
   }
 
@@ -201,7 +214,15 @@ export function createViewer({ name, render, hash, warm, noImage = "No photo for
     // One URL write once stepping pauses: WebKit throws after about 100
     // history writes in ten seconds.
     clearTimeout(urlTimer);
-    if (hash) urlTimer = setTimeout(claimEntry, 300);
+    if (!hash) return;
+    const write = () => {
+      clearTimeout(urlTimer);
+      if (deferredWrite === write) deferredWrite = null;
+      claimEntry();
+    };
+    write.owner = self;
+    deferredWrite = write;
+    urlTimer = setTimeout(write, 300);
   }
 
   /**
@@ -217,6 +238,7 @@ export function createViewer({ name, render, hash, warm, noImage = "No photo for
     show();
     clearTimeout(urlTimer);
     if (!dialog.open) {
+      flushDeferredWrite(); // the viewer underneath gets its entry right first
       drop(); // still listed if its close event hasn't arrived yet
       stack.push(self);
       dialog.showModal();
@@ -242,7 +264,7 @@ export function createViewer({ name, render, hash, warm, noImage = "No photo for
   dialog.addEventListener("close", () => {
     if (dialog.open) return; // reopened before this event arrived
     drop();
-    clearTimeout(urlTimer);
+    cancelWrite();
     if (entryName() === name) back();
   });
 
