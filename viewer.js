@@ -1,27 +1,84 @@
 // site-viewer: one full-screen viewer for "tap an item, see it big, step left
 // and right". No dependencies; see README.md for the API.
-//
-// The viewer's stylesheet sits next to this file and loads with it, so a site
-// pins one version in one place. Importing waits for the stylesheet, so the
-// viewer never opens unstyled; a stylesheet that fails to load fails the
-// import.
 
-const css = document.createElement("link");
-css.rel = "stylesheet";
-css.href = new URL("./viewer.css", import.meta.url).href;
-await new Promise((resolve, reject) => {
-  css.onload = resolve;
-  css.onerror = () => reject(new Error(`site-viewer: ${css.href} didn't load`));
-  document.head.append(css);
+// ---- Stylesheet ----------------------------------------------------------------
+// viewer.css sits next to this file and starts loading on import, so a site
+// pins one version in one place. Importing never waits for it; the first
+// open() does, so the viewer never shows unstyled. A failed load is
+// forgotten, so the next ready() (or open()) asks again.
+
+let sheet = null;
+
+/** Resolves once viewer.css is in; rejects if it fails (call again to retry). */
+export function ready() {
+  sheet ??= new Promise((resolve, reject) => {
+    const link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.crossOrigin = "anonymous"; // shares the module's connection to the CDN
+    link.href = new URL("./viewer.css", import.meta.url).href;
+    link.onload = resolve;
+    link.onerror = () => {
+      link.remove();
+      sheet = null;
+      reject(new Error(`site-viewer: ${link.href} didn't load`));
+    };
+    document.head.append(link);
+  });
+  return sheet;
+}
+ready().catch(() => {}); // only a head start: open() and ready() report failures
+
+// ---- History and keys, shared by every viewer on the page --------------------------
+// Each open viewer owns one history entry, marked { siteViewer: name }, so the
+// phone's back gesture closes it. `stack` holds the open viewers, topmost
+// last; only the topmost answers keys and the back gesture.
+
+const STATE = "siteViewer";
+const stack = [];
+let pendingBacks = 0; // our own history.back() calls not yet answered by popstate
+const entryName = () => history.state?.[STATE];
+
+function back() {
+  pendingBacks++;
+  history.back();
+}
+
+// Puts the topmost open viewer on its own entry: rewrites the entry if it is
+// already the viewer's (stepping, or a reload while open), adds one if not.
+function claimEntry() {
+  const top = stack.at(-1);
+  if (!top || pendingBacks) return; // after a pending back lands, popstate calls this again
+  const state = { [STATE]: top.name };
+  if (entryName() !== top.name) return history.pushState(state, "", top.url());
+  if (location.href !== new URL(top.url(), location.href).href) history.replaceState(state, "", top.url());
+}
+
+window.addEventListener("popstate", () => {
+  if (pendingBacks) {
+    pendingBacks--;
+    return claimEntry(); // a viewer reopened while we were going back gets its entry now
+  }
+  const at = entryName();
+  // Forward onto the entry of a viewer that has since closed: step back off it.
+  if (at && !stack.some((v) => v.name === at)) return back();
+  // Back: close every viewer above the entry we landed on.
+  while (stack.length && stack.at(-1).name !== at) stack.at(-1).shut();
 });
 
-// Marks the history entry the viewer adds, so closing it knows to go back.
-const STATE = "siteViewer";
+document.addEventListener("keydown", (e) => {
+  if (e.altKey || e.ctrlKey || e.metaKey) return;
+  if (e.key === "ArrowLeft") stack.at(-1)?.step(-1);
+  if (e.key === "ArrowRight") stack.at(-1)?.step(1);
+});
+
+// ---- One viewer ------------------------------------------------------------------
+
+const FOCUSABLE = "a[href], button, input, select, textarea, [tabindex]";
 
 /**
  * @param {object} options
  * @param {string} options.name  One word for the items ("car", "bird"): used in
- *   the button labels and as the class hook `sv-<name>`.
+ *   the button labels and as the class hook `sv-<name>`. Unique per page.
  * @param {(item: any, view: View) => void | Promise<void>} options.render
  *   Fills `view.kicker`, `view.title` and `view.body` for an item and calls
  *   `view.image(src, alt)` (or `view.error()` if its data didn't load).
@@ -30,7 +87,7 @@ const STATE = "siteViewer";
  * @param {(item: any) => void} [options.warm]  Starts loading an item's
  *   image. Called for both neighbours once the current image is in.
  * @param {string} [options.noImage]  Shown when an item has no image.
- * @param {string} [options.imageError]  Shown when an image fails to load.
+ * @param {string} [options.imageError]  Shown when an image or its data fails to load.
  */
 export function createViewer({ name, render, hash, warm, noImage = "No photo for this one yet", imageError = "The photo didn't load" }) {
   if (!/^[a-z][a-z0-9-]*$/.test(name)) throw new Error(`site-viewer: name must be a lowercase word, got ${JSON.stringify(name)}`);
@@ -44,11 +101,7 @@ export function createViewer({ name, render, hash, warm, noImage = "No photo for
       <figcaption class="sv-none"></figcaption>
       <figcaption class="sv-error"></figcaption>
     </figure>
-    <div class="sv-details">
-      <p class="sv-kicker"></p>
-      <h2 class="sv-title" id="sv-${name}-title"></h2>
-      <div class="sv-body"></div>
-    </div>
+    <div class="sv-details" tabindex="-1"></div>
     <nav class="sv-nav">
       <button type="button" class="sv-prev" aria-label="Previous ${name}">←</button>
       <button type="button" class="sv-next" aria-label="Next ${name}">→</button>
@@ -63,16 +116,29 @@ export function createViewer({ name, render, hash, warm, noImage = "No photo for
 
   let items = [];
   let index = 0;
-  let shown = 0; // counts renders, so a late image never lands on a newer item
+  let shown = 0; // counts renders, so a late render or image never lands on a newer item
+  let urlTimer = 0;
 
-  const wrap = (i) => (i + items.length) % items.length;
+  const wrap = (i) => ((i % items.length) + items.length) % items.length;
   const url = () => (hash ? hash(items[index], index) : location.href);
+  const self = { name, url, step, shut };
+  const drop = () => stack.includes(self) && stack.splice(stack.indexOf(self), 1);
+
+  // Closes without touching history: for when history has already moved.
+  function shut() {
+    drop();
+    clearTimeout(urlTimer);
+    dialog.close();
+  }
+
+  const fresh = (tag, cls) => Object.assign(document.createElement(tag), { className: `sv-${cls}` });
 
   function show() {
     const item = items[index];
     const mine = ++shown;
     const live = () => mine === shown;
     const settle = (state) => {
+      if (!live()) return;
       media.dataset.state = state;
       // Neighbours load only once this image is in, so on a slow connection
       // they never compete with the one being looked at.
@@ -85,54 +151,87 @@ export function createViewer({ name, render, hash, warm, noImage = "No photo for
     img.onload = img.onerror = null;
     img.removeAttribute("src");
     img.alt = "";
-    part("kicker").textContent = "";
-    part("title").textContent = "";
-    part("body").replaceChildren();
-    details.scrollTop = 0;
-    render(item, {
+
+    // Each render gets its own elements, so whatever a slow render writes
+    // after the user has moved on lands on detached nodes.
+    const focused = details.contains(document.activeElement) && document.activeElement !== details ? document.activeElement : null;
+    const before = focused ? [...details.querySelectorAll(FOCUSABLE)] : [];
+    const view = {
       index,
       items,
-      kicker: part("kicker"),
-      title: part("title"),
-      body: part("body"),
+      kicker: fresh("p", "kicker"),
+      title: Object.assign(fresh("h2", "title"), { id: `sv-${name}-title` }),
+      body: fresh("div", "body"),
       image(src, alt) {
         if (!live()) return;
         if (!src) return settle("none");
         img.alt = alt;
-        img.onload = () => live() && settle("ready");
-        img.onerror = () => live() && settle("error");
+        img.onload = () => settle("ready");
+        img.onerror = () => settle("error");
         img.src = src;
       },
-      error() {
-        if (live()) settle("error");
-      },
-    });
+      error: () => settle("error"),
+    };
+    details.replaceChildren(view.kicker, view.title, view.body);
+    details.scrollTop = 0;
+    const failed = (err) => {
+      settle("error");
+      console.error(err);
+    };
+    try {
+      render(item, view)?.catch?.(failed);
+    } catch (err) {
+      failed(err);
+    }
+    if (focused) refocus(focused, before);
+  }
+
+  // Stepping replaces the details, so a focused link in them would drop focus
+  // to the page. Focus the new link with the same text, else the one in the
+  // same place, else the details area.
+  function refocus(old, before) {
+    const now = [...details.querySelectorAll(FOCUSABLE)];
+    const match = now.find((n) => n.textContent === old.textContent) ?? now[before.indexOf(old)] ?? details;
+    match.focus({ preventScroll: true });
   }
 
   function step(delta) {
     index = wrap(index + delta);
     show();
-    history.replaceState({ [STATE]: name }, "", url());
+    // One URL write once stepping pauses: WebKit throws after about 100
+    // history writes in ten seconds.
+    clearTimeout(urlTimer);
+    if (hash) urlTimer = setTimeout(claimEntry, 300);
   }
 
-  // The first open adds a history entry, so the phone's back gesture closes
-  // the viewer; stepping only rewrites that entry.
-  function open(list, at) {
+  /**
+   * Shows `list[at]` (wrapping round). Waits for the stylesheet the first
+   * time, so it returns a promise; it rejects if the stylesheet didn't load.
+   * An empty list opens nothing.
+   */
+  async function open(list, at) {
+    if (!list.length) return;
+    await ready();
     items = list;
     index = wrap(at);
     show();
-    if (dialog.open) return history.replaceState({ [STATE]: name }, "", url());
-    history.pushState({ [STATE]: name }, "", url());
-    dialog.showModal();
+    clearTimeout(urlTimer);
+    if (!dialog.open) {
+      drop(); // still listed if its close event hasn't arrived yet
+      stack.push(self);
+      dialog.showModal();
+    }
+    claimEntry();
   }
 
   // Opens the item the URL's hash names, if any. The page's own URL replaces
   // the linked one underneath, so back returns to the page, not off the site.
+  // On a reload while open the entry is already the viewer's, so it's reused.
   function openFromHash(list) {
     const at = hash ? list.findIndex((item, i) => hash(item, i) === location.hash) : -1;
     if (at < 0) return false;
-    history.replaceState(null, "", location.pathname + location.search);
-    open(list, at);
+    if (entryName() !== name) history.replaceState(null, "", location.pathname + location.search);
+    open(list, at).catch((err) => console.error(err));
     return true;
   }
 
@@ -141,13 +240,10 @@ export function createViewer({ name, render, hash, warm, noImage = "No photo for
   part("next").addEventListener("click", () => step(1));
   // Esc, the X and the back gesture all end here.
   dialog.addEventListener("close", () => {
-    if (history.state?.[STATE] === name) history.back();
-  });
-  window.addEventListener("popstate", () => dialog.open && dialog.close());
-  document.addEventListener("keydown", (e) => {
-    if (!dialog.open || e.altKey || e.ctrlKey || e.metaKey) return;
-    if (e.key === "ArrowLeft") step(-1);
-    if (e.key === "ArrowRight") step(1);
+    if (dialog.open) return; // reopened before this event arrived
+    drop();
+    clearTimeout(urlTimer);
+    if (entryName() === name) back();
   });
 
   return { open, openFromHash };

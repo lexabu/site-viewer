@@ -46,6 +46,16 @@
   touch-action: manipulation;
 }
 
+/* The viewer's own boxes size the same whatever reset the host page has. */
+.sv,
+.sv-close,
+.sv-media,
+.sv-details,
+.sv-nav,
+.sv-nav button {
+  box-sizing: border-box;
+}
+
 .sv[open] {
   display: grid;
   grid-template-rows: minmax(0, 1fr) var(--sv-details-height) auto;
@@ -174,9 +184,13 @@ html:has(.sv[open]) {
   font-size: 20px;
 }
 
-.sv-nav button:hover {
-  background: var(--sv-button-hover-bg);
-  color: var(--sv-button-hover-ink);
+/* Hover only where there is a real pointer: on phones a tap leaves :hover
+   stuck on the button. */
+@media (hover: hover) {
+  .sv-nav button:hover {
+    background: var(--sv-button-hover-bg);
+    color: var(--sv-button-hover-ink);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
