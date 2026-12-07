@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>site-viewer demo</title>
+    <style>
+      body { margin: 0; padding: 24px 16px; font-family: system-ui, sans-serif; background: #f2f1ec; color: #1d1d1f; }
+      ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 12px; padding: 0; list-style: none; }
+      li button { width: 100%; min-height: 64px; border: 1px solid #ccc; border-radius: 8px; background: #fff; font: inherit; cursor: pointer; touch-action: manipulation; }
+      .sv-demo { --sv-media-bg: #23262b; }
+    </style>
+    <script type="module">
+      import { createViewer } from "./viewer.js";
+
+      // Generated pictures, plus one item with no picture and one whose picture fails.
+      const swatch = (hue, label) =>
+        "data:image/svg+xml," +
+        encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300"><rect width="400" height="300" fill="hsl(${hue} 60% 45%)"/><text x="200" y="165" font-size="48" text-anchor="middle" fill="#fff" font-family="sans-serif">${label}</text></svg>`);
+      const items = [
+        ...["Red", "Orange", "Yellow", "Green", "Blue", "Purple"].map((name, i) => ({ name, image: swatch(i * 55, name) })),
+        { name: "No picture", image: null },
+        { name: "Broken picture", image: "/does-not-exist.jpg" },
+      ];
+
+      const viewer = createViewer({
+        name: "demo",
+        hash: (item, i) => `#${i + 1}`,
+        warm: (item) => item.image && (new Image().src = item.image),
+        render(item, view) {
+          view.kicker.textContent = `${view.index + 1} of ${view.items.length}`;
+          view.title.textContent = item.name;
+          const p = document.createElement("p");
+          p.textContent = "Arrow keys or the buttons step through. Esc, the X or the back gesture close.";
+          view.body.append(p);
+          view.image(item.image, item.name);
+        },
+      });
+
+      const list = document.querySelector("ul");
+      items.forEach((item, i) => {
+        const b = Object.assign(document.createElement("button"), { type: "button", textContent: item.name });
+        b.addEventListener("click", () => viewer.open(items, i));
+        const li = document.createElement("li");
+        li.append(b);
+        list.append(li);
+      });
+      viewer.openFromHash(items);
+    </script>
+  </head>
+  <body>
+    <h1>site-viewer</h1>
+    <p>Tap an item. Link straight to one with <code>#3</code>.</p>
+    <ul></ul>
+  </body>
+</html>

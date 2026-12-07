@@ -1,0 +1,188 @@
+/* site-viewer: full screen on every device, with three fixed regions (media,
+   a details area that scrolls inside itself, a button row), so stepping
+   between items never moves anything. Sites theme it with the --sv-*
+   properties on .sv-<name>. */
+
+/* Defaults at zero specificity, so a site's theme wins whichever stylesheet
+   loads last. */
+:where(.sv) {
+  --sv-bg: #fbfaf6;
+  --sv-ink: #1d1d1f;
+  --sv-muted: #6b6b70;
+  --sv-media-bg: #111;
+  --sv-caption: rgba(255, 255, 255, 0.7);
+  --sv-fit: contain;
+  --sv-width: 880px;
+  --sv-details-height: min(13.5rem, 40dvh);
+  --sv-button-bg: #fff;
+  --sv-button-ink: var(--sv-ink);
+  --sv-button-border: #d6d3c9;
+  --sv-button-hover-bg: #f0eee6;
+  --sv-button-hover-ink: var(--sv-button-ink);
+  --sv-radius: 10px;
+  --sv-close-bg: rgba(0, 0, 0, 0.55);
+  --sv-close-ink: #fff;
+}
+
+.sv {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: var(--sv-bg);
+  color: var(--sv-ink);
+  color-scheme: light;
+  overflow: hidden;
+  overscroll-behavior: contain;
+  /* No double-tap zoom when Next is tapped quickly. */
+  touch-action: manipulation;
+}
+
+.sv[open] {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) var(--sv-details-height) auto;
+  animation: sv-fade 0.15s ease-out;
+}
+
+/* The page underneath doesn't scroll while the viewer is up. */
+html:has(.sv[open]) {
+  overflow: hidden;
+}
+
+@keyframes sv-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+.sv button {
+  font-family: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.sv-close {
+  position: absolute;
+  top: max(10px, env(safe-area-inset-top));
+  right: max(10px, env(safe-area-inset-right));
+  z-index: 1;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--sv-close-bg);
+  color: var(--sv-close-ink);
+  font-size: 30px;
+  line-height: 1;
+}
+
+/* ---- Media: loading, ready, none, error ---- */
+
+.sv-media {
+  position: relative;
+  min-height: 0;
+  margin: 0;
+  overflow: hidden;
+  background: var(--sv-media-bg);
+}
+
+.sv-media img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: var(--sv-fit);
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+
+.sv-media[data-state="ready"] img {
+  opacity: 1;
+}
+
+.sv-media figcaption {
+  position: absolute;
+  inset: 0;
+  display: none;
+  place-items: center;
+  padding: 16px;
+  text-align: center;
+  color: var(--sv-caption);
+}
+
+.sv-media[data-state="none"] .sv-none,
+.sv-media[data-state="error"] .sv-error {
+  display: grid;
+}
+
+/* ---- Details and buttons ---- */
+
+.sv-details,
+.sv-nav {
+  width: min(var(--sv-width), 100%);
+  margin: 0 auto;
+}
+
+.sv-details {
+  min-height: 0;
+  padding: 18px 22px 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.sv-kicker {
+  margin: 0 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--sv-muted);
+}
+
+.sv-title {
+  margin: 0 0 12px;
+  font-size: clamp(22px, 3.2vw, 30px);
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+
+.sv-nav {
+  display: flex;
+  justify-content: space-between;
+  padding: 4px max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+}
+
+.sv-nav button {
+  min-width: 88px;
+  height: 52px;
+  border: 1px solid var(--sv-button-border);
+  border-radius: var(--sv-radius);
+  background: var(--sv-button-bg);
+  color: var(--sv-button-ink);
+  font-size: 20px;
+}
+
+.sv-nav button:hover {
+  background: var(--sv-button-hover-bg);
+  color: var(--sv-button-hover-ink);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sv,
+  .sv-media img {
+    animation: none;
+    transition: none;
+  }
+}
