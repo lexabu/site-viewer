@@ -56,4 +56,6 @@ open http://localhost:8800/demo.html
 
 ## Releasing a fix
 
-Tags are immutable on jsDelivr. Commit, tag the next version (`git tag v1.0.1 && git push --tags`), then bump the version string in each site.
+Tags are immutable on jsDelivr. Commit, tag the next version (`git tag -a v1.0.1 -m v1.0.1 && git push --tags`), then bump the version string in each site.
+
+Request the new files only once `https://data.jsdelivr.com/v1/packages/gh/lexabu/site-viewer@<version>` lists them: a request that beats jsDelivr to the new tag caches a 404 for ten minutes. If that happens, clear it with `curl https://purge.jsdelivr.net/gh/lexabu/site-viewer@<tag>/viewer.js`.
